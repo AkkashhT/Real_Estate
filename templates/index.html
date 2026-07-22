@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Home India — AI Property Price Predictor</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,700;1,400&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+<header>
+  <div class="header-inner">
+    <div class="logo">Home<span></span> <em>India</em></div>
+    <div class="header-badges">
+      <span class="badge">XGBoost · R²={{ metrics.r2 }}</span>
+      <span class="badge">{{ "{:,}".format(metrics.n_train) }} transactions</span>
+      <span class="badge">22 cities · 11 states</span>
+    </div>
+    <button class="btn-ghost" onclick="showTab('report')">📄 Report</button>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab active" data-tab="valuate"  onclick="showTab('valuate')">🏠 Valuation</button>
+  <button class="tab"        data-tab="emi"       onclick="showTab('emi')">📊 EMI Calc</button>
+  <button class="tab"        data-tab="trends"    onclick="showTab('trends')">📈 City Trends</button>
+  <button class="tab"        data-tab="report"    onclick="showTab('report')">📄 Report</button>
+</nav>
+
+<!-- ══════════════════ TAB: VALUATION ══════════════════ -->
+<div class="tab-pane active" id="tab-valuate">
+<div class="container">
+
+  <div class="hero">
+    <h1>Apna ghar ki <em>sahi kimat</em> janiye</h1>
+    <p>ML-powered property valuation for 22 Indian cities. Trained on {{ "{:,}".format(metrics.n_train) }} real transactions from Mumbai to Bhopal.</p>
+  </div>
+
+  <!-- City Pulse -->
+  <div class="pulse-strip" id="pulsStrip">
+    <div class="pulse-item">
+      <div class="pi-icon">📍</div>
+      <div class="pi-val" id="p_city">—</div>
+      <div class="pi-lbl">Selected City</div>
+    </div>
+    <div class="pulse-item">
+      <div class="pi-icon">📐</div>
+      <div class="pi-val" id="p_psf">—</div>
+      <div class="pi-lbl">Avg ₹/sq ft</div>
+    </div>
+    <div class="pulse-item">
+      <div class="pi-icon">📅</div>
+      <div class="pi-val" id="p_dom">—</div>
+      <div class="pi-lbl">Avg Days on Market</div>
+    </div>
+    <div class="pulse-item">
+      <div class="pi-icon">📈</div>
+      <div class="pi-val" id="p_yoy">—</div>
+      <div class="pi-lbl">YoY Price Growth</div>
+    </div>
+    <div class="pulse-item">
+      <div class="pi-icon">💼</div>
+      <div class="pi-val" id="p_yield">—</div>
+      <div class="pi-lbl">Rental Yield</div>
+    </div>
+  </div>
+
+  <div class="main-grid">
+
+    <!-- ── FORM ── -->
+    <div class="form-col">
+
+      <!-- Location -->
+      <div class="card">
+        <div class="card-hdr"><h2>📍 Location</h2><p>City and locality drive 50–60% of value in India</p></div>
+        <div class="card-body">
+          <div class="g2">
+            <div class="field">
+              <label>State</label>
+              <select id="f_state" onchange="filterCitiesByState()">
+                <option value="">— All States —</option>
+                {% set states = [] %}
+                {% for city, info in city_data_json.items() %}
+                  {% if info.state not in states %}
+                    {% set _ = states.append(info.state) %}
+                    <option value="{{ info.state }}">{{ info.state }}</option>
+                  {% endif %}
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label>City</label>
+              <select id="f_city" onchange="onCityChange()">
+                {% for c in cities %}
+                <option value="{{ c }}" {% if c == "Bengaluru" %}selected{% endif %}>{{ c }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div class="g2" style="margin-top:1rem">
+            <div class="field">
+              <label>Locality Tier</label>
+              <select id="f_locality_tier" onchange="schedulePredict()">
+                <option value="Prime / Luxury">Prime / Luxury</option>
+                <option value="Good / Central" selected>Good / Central</option>
+                <option value="Suburban">Suburban</option>
+                <option value="Outskirts">Outskirts</option>
+                <option value="Industrial Belt">Industrial Belt</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Near Metro Station?</label>
+              <select id="f_near_metro" onchange="schedulePredict()">
+                <option value="1">Yes — Within 1 km</option>
+                <option value="0" selected>No</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Property Details -->
+      <div class="card">
+        <div class="card-hdr"><h2>🏗️ Property Details</h2><p>Configuration and size</p></div>
+        <div class="card-body">
+          <!-- BHK Selector -->
+          <div class="field" style="margin-bottom:1rem">
+            <label>BHK Configuration</label>
+            <div class="bhk-row">
+              <button class="bhk-btn" data-val="1" onclick="setBHK(1)">1 BHK</button>
+              <button class="bhk-btn active" data-val="2" onclick="setBHK(2)">2 BHK</button>
+              <button class="bhk-btn" data-val="3" onclick="setBHK(3)">3 BHK</button>
+              <button class="bhk-btn" data-val="4" onclick="setBHK(4)">4 BHK</button>
+              <button class="bhk-btn" data-val="5" onclick="setBHK(5)">5+ BHK</button>
+            </div>
+          </div>
+          <div class="slider-wrap">
+            <label>Carpet Area — <strong id="areaLabel">900 sq ft</strong></label>
+            <input type="range" id="f_carpet_area" min="200" max="6000" step="50" value="900"
+              oninput="document.getElementById('areaLabel').textContent=Number(this.value).toLocaleString('en-IN')+' sq ft'; schedulePredict()">
+          </div>
+          <div class="g3" style="margin-top:1rem">
+            <div class="field">
+              <label>Bathrooms</label>
+              <select id="f_bathrooms" onchange="schedulePredict()">
+                <option value="1">1</option><option value="2" selected>2</option>
+                <option value="3">3</option><option value="4">4</option><option value="5">5+</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Balconies</label>
+              <select id="f_balconies" onchange="schedulePredict()">
+                <option value="0">None</option><option value="1" selected>1</option>
+                <option value="2">2</option><option value="3">3+</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Parking</label>
+              <select id="f_parking" onchange="schedulePredict()">
+                <option value="0">None</option>
+                <option value="1" selected>1 covered</option>
+                <option value="2">2 covered</option>
+              </select>
+            </div>
+          </div>
+          <div class="g2" style="margin-top:1rem">
+            <div class="field">
+              <label>Property Type</label>
+              <select id="f_prop_type" onchange="schedulePredict()">
+                <option value="Apartment / Flat" selected>Apartment / Flat</option>
+                <option value="Independent House">Independent House</option>
+                <option value="Villa">Villa</option>
+                <option value="Builder Floor">Builder Floor</option>
+                <option value="Studio Apartment">Studio Apartment</option>
+                <option value="Penthouse">Penthouse</option>
+                <option value="Row House">Row House</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Year Built / Possession</label>
+              <select id="f_year_built" onchange="schedulePredict()">
+                <option value="2025">2024–2025 (New / UC)</option>
+                <option value="2022">2020–2023</option>
+                <option value="2018" selected>2015–2019</option>
+                <option value="2012">2010–2014</option>
+                <option value="2005">2000–2009</option>
+                <option value="1995">1990–1999</option>
+                <option value="1985">Before 1990</option>
+              </select>
+            </div>
+          </div>
+          <div class="g2" style="margin-top:1rem">
+            <div class="field">
+              <label>Floor</label>
+              <select id="f_floor_cat" onchange="schedulePredict()">
+                <option value="High Floor (10+)">High Floor (10+)</option>
+                <option value="Mid Floor (4–9)" selected>Mid Floor (4–9)</option>
+                <option value="Low Floor (1–3)">Low Floor (1–3)</option>
+                <option value="Ground Floor">Ground Floor</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Total Floors in Building</label>
+              <select id="f_total_floors" onchange="schedulePredict()">
+                <option value="3">3 floors</option><option value="5">5 floors</option>
+                <option value="8">8 floors</option><option value="12" selected>12 floors</option>
+                <option value="18">18 floors</option><option value="24">24 floors</option>
+                <option value="30">30+ floors</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Condition & Amenities -->
+      <div class="card">
+        <div class="card-hdr"><h2>✨ Condition &amp; Amenities</h2><p>Society facilities add significant value</p></div>
+        <div class="card-body">
+          <div class="g2">
+            <div class="field">
+              <label>Property Condition</label>
+              <select id="f_condition" onchange="schedulePredict()">
+                <option value="Brand New">Brand New</option>
+                <option value="Like New">Like New</option>
+                <option value="Good" selected>Good</option>
+                <option value="Fair">Fair</option>
+                <option value="Needs Work">Needs Work</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Furnishing Status</label>
+              <select id="f_furnishing" onchange="schedulePredict()">
+                <option value="Fully Furnished">Fully Furnished</option>
+                <option value="Semi-Furnished">Semi-Furnished</option>
+                <option value="Unfurnished" selected>Unfurnished</option>
+              </select>
+            </div>
+          </div>
+          <div class="field" style="margin-top:1rem">
+            <label>Society Amenities</label>
+            <div class="tile-group">
+              <label class="tile"><input type="checkbox" id="f_is_gated"          onchange="schedulePredict()" checked> 🔐 Gated Society</label>
+              <label class="tile"><input type="checkbox" id="f_has_lift"           onchange="schedulePredict()" checked> 🛗 Lift</label>
+              <label class="tile"><input type="checkbox" id="f_has_security"       onchange="schedulePredict()" checked> 👮 24/7 Security</label>
+              <label class="tile"><input type="checkbox" id="f_has_power_backup"   onchange="schedulePredict()" checked> ⚡ Power Backup</label>
+              <label class="tile"><input type="checkbox" id="f_has_gym"            onchange="schedulePredict()"> 🏋️ Gym</label>
+              <label class="tile"><input type="checkbox" id="f_has_pool"           onchange="schedulePredict()"> 🏊 Swimming Pool</label>
+              <label class="tile"><input type="checkbox" id="f_has_clubhouse"      onchange="schedulePredict()"> 🏛️ Clubhouse</label>
+              <label class="tile"><input type="checkbox" id="f_vastu_compliant"    onchange="schedulePredict()"> 🕉️ Vastu Compliant</label>
+              <label class="tile"><input type="checkbox" id="f_near_highway"       onchange="schedulePredict()"> 🛣️ Near Highway</label>
+            </div>
+          </div>
+          <button class="predict-btn" onclick="runPredict()">🔍 Estimate Property Value</button>
+        </div>
+      </div>
+
+    </div><!-- /form-col -->
+
+    <!-- ── RESULTS ── -->
+    <div class="result-col">
+      <div id="resultPanel" class="placeholder-card">
+        <div class="ph-icon">🏗️</div>
+        <p>Fill in your property details<br>and click <strong>Estimate</strong></p>
+      </div>
+    </div>
+
+  </div><!-- /main-grid -->
+</div>
+</div>
+
+<!-- ══════════════════ TAB: EMI ══════════════════ -->
+<div class="tab-pane" id="tab-emi">
+<div class="container">
+  <div class="hero"><h1>Home Loan <em>EMI Calculator</em></h1><p>Calculate your monthly EMI with Indian bank rates and tax benefits under Section 24(b).</p></div>
+  <div class="emi-grid">
+    <div class="card">
+      <div class="card-hdr"><h2>Loan Details</h2></div>
+      <div class="card-body fcol">
+        <div class="field">
+          <label>Property Value (₹)</label>
+          <input type="number" id="e_price" value="8000000" oninput="calcEMI()" class="text-inp">
+        </div>
+        <div class="slider-wrap">
+          <label>Down Payment — <strong id="e_dpLbl">20% · ₹16 L</strong></label>
+          <input type="range" id="e_dp" min="10" max="50" step="1" value="20" oninput="updateEMIDP(); calcEMI()">
+        </div>
+        <div class="slider-wrap">
+          <label>Interest Rate (p.a.) — <strong id="e_rateLbl">8.50%</strong></label>
+          <input type="range" id="e_rate" min="6" max="14" step="0.05" value="8.5"
+            oninput="document.getElementById('e_rateLbl').textContent=parseFloat(this.value).toFixed(2)+'%'; calcEMI()">
+        </div>
+        <div class="field">
+          <label>Loan Tenure</label>
+          <select id="e_tenure" onchange="calcEMI()">
+            <option value="5">5 years</option>
+            <option value="10">10 years</option>
+            <option value="15">15 years</option>
+            <option value="20" selected>20 years</option>
+            <option value="25">25 years</option>
+            <option value="30">30 years</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Processing Fee (%)</label>
+          <input type="number" id="e_fee" value="0.5" step="0.1" min="0" max="2" oninput="calcEMI()" class="text-inp">
+        </div>
+        <div class="field">
+          <label>Annual Income (₹) — for tax benefit</label>
+          <input type="number" id="e_income" value="1500000" oninput="calcEMI()" class="text-inp">
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card" style="margin-bottom:1.25rem">
+        <div class="card-hdr"><h2>Monthly EMI</h2></div>
+        <div class="card-body">
+          <div class="emi-big" id="e_emi">₹—</div>
+          <div class="emi-sub">Per month (principal + interest)</div>
+          <div class="emi-rows" style="margin-top:1rem">
+            <div class="er"><span>Loan Amount</span><span id="e_loan">—</span></div>
+            <div class="er"><span>Total Interest</span><span id="e_totint">—</span></div>
+            <div class="er"><span>Total Amount Payable</span><span id="e_total">—</span></div>
+            <div class="er"><span>Processing Fee</span><span id="e_procfee">—</span></div>
+            <div class="er tax"><span>Tax Benefit (Sec 24b) /yr</span><span id="e_taxbenefit">—</span></div>
+            <div class="er tax"><span>Effective Annual Cost</span><span id="e_effcost">—</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-hdr"><h2>Principal vs Interest Split</h2></div>
+        <div class="card-body"><div style="height:200px"><canvas id="emiDonut"></canvas></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:1.5rem">
+    <div class="card-hdr"><h2>Amortization Schedule</h2></div>
+    <div class="card-body"><div style="height:260px"><canvas id="emiAmort"></canvas></div></div>
+  </div>
+
+  <!-- Bank Rate Comparison -->
+  <div class="card" style="margin-top:1.5rem">
+    <div class="card-hdr"><h2>🏦 Current Home Loan Rates — Major Indian Banks</h2></div>
+    <div class="card-body">
+      <div class="bank-grid">
+        <div class="bank-card"><div class="bank-name">SBI</div><div class="bank-rate">8.50%</div><div class="bank-type">Floating · CIBIL 750+</div></div>
+        <div class="bank-card"><div class="bank-name">HDFC Bank</div><div class="bank-rate">8.70%</div><div class="bank-type">Floating · CIBIL 750+</div></div>
+        <div class="bank-card"><div class="bank-name">ICICI Bank</div><div class="bank-rate">8.75%</div><div class="bank-type">Floating · CIBIL 750+</div></div>
+        <div class="bank-card"><div class="bank-name">Axis Bank</div><div class="bank-rate">8.75%</div><div class="bank-type">Floating · CIBIL 750+</div></div>
+        <div class="bank-card"><div class="bank-name">Kotak Bank</div><div class="bank-rate">8.70%</div><div class="bank-type">Floating · CIBIL 750+</div></div>
+        <div class="bank-card"><div class="bank-name">LIC HFL</div><div class="bank-rate">8.65%</div><div class="bank-type">Floating · CIBIL 750+</div></div>
+      </div>
+      <p style="font-size:.72rem;color:var(--muted);margin-top:.75rem">* Indicative rates as of 2024. Actual rates depend on CIBIL score, loan amount and bank policy.</p>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ══════════════════ TAB: TRENDS ══════════════════ -->
+<div class="tab-pane" id="tab-trends">
+<div class="container">
+  <div class="hero"><h1>Indian Property <em>Market Trends</em></h1><p>City-wise analysis and investment insights for 2024.</p></div>
+
+  <div class="trend-grid">
+    <div class="chart-card">
+      <div class="cc-hdr">
+        <h3>Price Trend — Selected City</h3>
+        <div class="tw-btns">
+          <button class="tw-btn active" onclick="setWindow(12,this)">1Y</button>
+          <button class="tw-btn" onclick="setWindow(36,this)">3Y</button>
+          <button class="tw-btn" onclick="setWindow(60,this)">5Y</button>
+        </div>
+      </div>
+      <div style="height:210px"><canvas id="trendChart"></canvas></div>
+    </div>
+
+    <div class="chart-card">
+      <h3>Top Cities — ₹/sq ft Comparison</h3>
+      <div style="height:210px"><canvas id="cityCompChart"></canvas></div>
+    </div>
+
+    <div class="chart-card">
+      <h3>YoY Price Growth by City (%)</h3>
+      <div style="height:210px"><canvas id="yoyChart"></canvas></div>
+    </div>
+
+    <div class="chart-card">
+      <h3>Rental Yield (%) — Top Cities</h3>
+      <div style="height:210px"><canvas id="yieldChart"></canvas></div>
+    </div>
+  </div>
+
+  <!-- City Comparison Table -->
+  <div class="card" style="margin-top:1.5rem">
+    <div class="card-hdr"><h2>📊 City-wise Market Summary</h2></div>
+    <div class="card-body" style="padding:0;overflow-x:auto">
+      <table class="city-table">
+        <thead>
+          <tr>
+            <th>City</th><th>State</th><th>Avg ₹/sqft</th>
+            <th>2BHK Avg Price</th><th>YoY Growth</th>
+            <th>Rental Yield</th><th>Days on Mkt</th><th>Tier</th>
+          </tr>
+        </thead>
+        <tbody id="cityTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+</div>
+
+<!-- ══════════════════ TAB: REPORT ══════════════════ -->
+<div class="tab-pane" id="tab-report">
+<div class="container">
+  <div class="hero"><h1>Property <em>Valuation Report</em></h1><p>Complete summary — printable and shareable.</p></div>
+  <div class="report-card">
+    <div class="report-top">
+      <div>
+        <div class="report-title">HomeVal India — Property Valuation Report</div>
+        <div class="report-date" id="r_date">—</div>
+      </div>
+      <div class="report-price-blk">
+        <div class="report-price" id="r_price">₹—</div>
+        <div class="report-price-lbl">Estimated Market Value</div>
+      </div>
+    </div>
+    <div id="reportBody"><div class="report-notice">Run a valuation first to generate a report.</div></div>
+    <div class="report-actions">
+      <button class="predict-btn" style="width:auto;padding:0 2rem" onclick="window.print()">🖨️ Print Report</button>
+    </div>
+  </div>
+</div>
+</div>
+
+<script>
+  // Inject city data from Flask
+  const CITY_DATA = {{ city_data_json | tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+</html>
